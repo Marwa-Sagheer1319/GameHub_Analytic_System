@@ -1,0 +1,1084 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GameVerse - MongoDB Admin</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+
+    <style>
+        body { background-color: #0f172a; color: white; font-family: 'Segoe UI', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 4px; }
+        .glass { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.1); }
+        /* Form Inputs */
+        input, select { background-color: #1e293b; border: 1px solid #334155; color: white; padding: 0.5rem; border-radius: 0.375rem; width: 100%; outline: none; margin-bottom: 0.5rem; transition: border-color 0.2s; }
+        input:focus, select:focus { border-color: #9333ea; }
+        label { display: block; font-size: 0.75rem; color: #94a3b8; margin-bottom: 0.1rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #9333ea; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .panel-active { border: 2px solid #9333ea; box-shadow: 0 0 15px rgba(147, 51, 234, 0.3); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- API HELPERS ---
+        const api = {
+            login: async (id, pass) => (await fetch('/api/login', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id, pass}) })).json(),
+            getStats: async () => (await fetch('/api/admin/stats')).json(),
+            // FIX: Added query parameter handling here so filters work properly
+            get: async (endpoint, query='') => (await fetch(`/api/${endpoint}${query}`)).json(),
+            post: async (endpoint, data) => (await fetch(`/api/${endpoint}`, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) })).json(),
+            del: async (endpoint, id) => await fetch(`/api/${endpoint}/${id}`, { method: 'DELETE' })
+        };
+
+        const Icon = ({ name, className }) => <i className={`ph-bold ph-${name} ${className}`} style={{verticalAlign: 'middle'}}></i>;
+
+        // --- COMPONENTS ---
+
+        const Login = ({ onLogin }) => {
+            const [id, setId] = React.useState('');
+            const [pass, setPass] = React.useState('');
+            const [loading, setLoading] = React.useState(false);
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                setLoading(true);
+                try {
+                    const res = await api.login(id, pass);
+                    if(res.success) onLogin(res);
+                    else alert(res.message);
+                } catch(e) { alert("Cannot connect to server. Ensure 'node server.js' is running."); }
+                setLoading(false);
+            };
+
+            return (
+                <div className="min-h-screen flex items-center justify-center bg-slate-900">
+                    <div className="glass p-8 rounded-2xl w-full max-w-md text-center shadow-2xl">
+                        <Icon name="planet" className="text-6xl text-purple-400 mb-4" />
+                        <h1 className="text-3xl font-bold mb-6">GameVerse Portal</h1>
+                        <form onSubmit={handleSubmit} className="space-y-4">
+                            <input placeholder="User ID / Admin" onChange={e => setId(e.target.value)} required />
+                            <input type="password" placeholder="Password / Username" onChange={e => setPass(e.target.value)} required />
+                            <button disabled={loading} className="w-full py-3 bg-purple-600 rounded font-bold hover:bg-purple-700 transition flex justify-center items-center gap-2">
+                                {loading && <div className="loader w-4 h-4 border-2"></div>}
+                                {loading ? 'Authenticating...' : 'Login'}
+                            </button>
+                        </form>
+                    </div>
+                </div>
+            );
+        };
+
+        const StatCard = ({ title, value, icon, color }) => (
+            <div className="glass p-6 rounded-xl flex items-center gap-4 hover:bg-slate-800/50 transition border-l-4" style={{borderColor: color}}>
+                <div className={`p-3 rounded-lg bg-slate-800 text-white`}>
+                    <Icon name={icon} className="text-3xl" />
+                </div>
+                <div>
+                    <p className="text-gray-400 text-sm uppercase font-bold">{title}</p>
+                    <p className="text-2xl font-bold">{value}</p>
+                </div>
+            </div>
+        );
+
+        // --- NEW CHART COMPONENT ---
+        const BarChart = ({ title, data, colorClass, formatValue = v => v }) => {
+            const max = Math.max(...data.map(d => d.value), 1);
+            return (
+                <div className="glass p-6 rounded-xl border border-slate-700">
+                    <h3 className="text-lg font-bold mb-4 text-gray-300 flex items-center gap-2">
+                        <Icon name="chart-bar" /> {title}
+                    </h3>
+                    <div className="space-y-4">
+                        {data.map((d, i) => (
+                            <div key={i}>
+                                <div className="flex justify-between text-xs mb-1">
+                                    <span className="text-gray-400 font-medium">{d.name}</span>
+                                    <span className="font-bold text-gray-200">{formatValue(d.value)}</span>
+                                </div>
+                                <div className="h-3 bg-slate-800 rounded-full overflow-hidden">
+                                    <div 
+                                        className={`h-full rounded-full ${colorClass}`} 
+                                        style={{ width: `${(d.value / max) * 100}%`, transition: 'width 1s ease-out' }}
+                                    ></div>
+                                </div>
+                            </div>
+                        ))}
+                        {data.length === 0 && <p className="text-xs text-gray-500 italic text-center py-4">No data available for visualization</p>}
+                    </div>
+                </div>
+            );
+        };
+
+        const AdminDashboard = ({ onLogout }) => {
+            const [tab, setTab] = React.useState('overview');
+            const [stats, setStats] = React.useState(null);
+            const [chartData, setChartData] = React.useState({ revenueByGame: [], playersByCountry: [] });
+            const [data, setData] = React.useState([]);
+            const [loadingData, setLoadingData] = React.useState(false);
+            
+            // Search & Indexing State
+            const [search, setSearch] = React.useState('');
+            const [searchField, setSearchField] = React.useState('all'); 
+            
+            const [showModal, setShowModal] = React.useState(false);
+            const [formData, setFormData] = React.useState({});
+            const [pipelineResult, setPipelineResult] = React.useState(null);
+            
+            // --- CONSISTENCY & CONCURRENCY STATE ---
+            const [transState, setTransState] = React.useState({ step: 0, status: 'idle', log: [] });
+            const [dbRecord, setDbRecord] = React.useState({ id: 'player_001', username: 'Player2824', score: 5000, version: 1 });
+            const [adminA, setAdminA] = React.useState({ score: 5000, version: 1, status: 'synced', msg: '' });
+            const [adminB, setAdminB] = React.useState({ score: 5000, version: 1, status: 'synced', msg: '' });
+
+            const searchIndexes = {
+                players: ['all', 'player_id', 'username', 'email', 'country'], 
+                games: ['all', 'game_id', 'title', 'genre', 'developer'],
+                matches: ['all', 'match_id', 'game_id', 'region', 'status'],
+                items: ['all', 'item_id', 'item_name', 'type', 'rarity'],
+                purchases: ['all', 'purchase_id', 'player_id', 'item_id', 'platform'],
+                payments: ['all', 'payment_id', 'player_id', 'method'],
+                scores: ['all', 'score_id', 'player_id', 'match_id'],
+                achievements: ['all', 'achievement_id', 'title', 'game_id']
+            };
+
+            const loadStats = async () => {
+                try {
+                    // Parallel fetching for Overview Dashboard
+                    const [s, allPurchases, allGames, allPlayers] = await Promise.all([
+                        api.getStats(),
+                        api.get('purchases'),
+                        api.get('games'),
+                        api.get('players')
+                    ]);
+
+                    const totalRevenue = Array.isArray(allPurchases) ? allPurchases.reduce((sum, p) => sum + (parseFloat(p.price) || 0), 0) : 0;
+                    
+                    // Process Data for Charts
+                    // 1. Revenue by Game
+                    const revMap = {};
+                    if(Array.isArray(allPurchases)) {
+                        allPurchases.forEach(p => {
+                            const game = Array.isArray(allGames) ? allGames.find(g => g.game_id === p.item_id) : null;
+                            const name = game ? game.title : (p.item_id || 'Unknown');
+                            revMap[name] = (revMap[name] || 0) + (parseFloat(p.price) || 0);
+                        });
+                    }
+                    const revenueByGame = Object.entries(revMap)
+                        .map(([name, value]) => ({ name, value }))
+                        .sort((a, b) => b.value - a.value)
+                        .slice(0, 5); // Top 5
+
+                    // 2. Players by Country
+                    const countryMap = {};
+                    if(Array.isArray(allPlayers)) {
+                        allPlayers.forEach(p => {
+                            const country = p.country || 'Unknown';
+                            countryMap[country] = (countryMap[country] || 0) + 1;
+                        });
+                    }
+                    const playersByCountry = Object.entries(countryMap)
+                        .map(([name, value]) => ({ name, value }))
+                        .sort((a, b) => b.value - a.value)
+                        .slice(0, 5);
+
+                    setStats({ ...s, revenue: totalRevenue });
+                    setChartData({ revenueByGame, playersByCountry });
+                } catch (e) { console.error("Stats load failed", e); }
+            };
+            
+            const loadTable = async (endpoint) => {
+                setLoadingData(true);
+                const res = await api.get(endpoint);
+                setData(Array.isArray(res) ? res : []);
+                setSearch(''); 
+                setSearchField('all');
+                setLoadingData(false);
+            };
+
+            React.useEffect(() => { loadStats(); }, []);
+            React.useEffect(() => { if(tab !== 'overview' && tab !== 'pipelines' && tab !== 'consistency') loadTable(tab); }, [tab]);
+
+            const filteredData = React.useMemo(() => {
+                return data.filter(item => {
+                    if (searchField === 'all') {
+                        return Object.values(item).some(val => 
+                            String(val).toLowerCase().includes(search.toLowerCase())
+                        );
+                    } else {
+                        const fieldValue = item[searchField];
+                        return String(fieldValue || '').toLowerCase().includes(search.toLowerCase());
+                    }
+                });
+            }, [data, search, searchField]);
+
+            // --- TRANSACTION LOGIC ---
+            const runTransaction = () => {
+                setTransState({ step: 1, status: 'running', log: ['> Start Transaction Session (ID: txn_8a7b)...'] });
+                setTimeout(() => {
+                    setTransState(prev => ({ ...prev, step: 2, log: [...prev.log, '> Read PlayerA Balance: 5000... OK'] }));
+                    setTimeout(() => {
+                        setTransState(prev => ({ ...prev, step: 3, log: [...prev.log, '> Update: PlayerA Balance -= 500 (Pending)...'] }));
+                        setTimeout(() => {
+                            setTransState(prev => ({ ...prev, step: 4, log: [...prev.log, '> Update: PlayerB Balance += 500 (Pending)...'] }));
+                            setTimeout(() => {
+                                setTransState(prev => ({ ...prev, step: 5, status: 'success', log: [...prev.log, '> Commit Transaction... APPLIED TO DB'] }));
+                            }, 800);
+                        }, 800);
+                    }, 800);
+                }, 800);
+            };
+
+            // --- CONCURRENCY LOGIC ---
+            const refreshAdmin = (who) => {
+                const freshData = { score: dbRecord.score, version: dbRecord.version, status: 'synced', msg: 'Data Synced' };
+                if (who === 'A') setAdminA(freshData);
+                if (who === 'B') setAdminB(freshData);
+            };
+
+            const updateScore = (who, newScore) => {
+                const currentView = who === 'A' ? adminA : adminB;
+                if (currentView.version !== dbRecord.version) {
+                    const err = `WriteConflict: DB version (v${dbRecord.version}) > View version (v${currentView.version}). Refresh required.`;
+                    if (who === 'A') setAdminA({ ...adminA, status: 'error', msg: err });
+                    if (who === 'B') setAdminB({ ...adminB, status: 'error', msg: err });
+                } else {
+                    const nextVer = dbRecord.version + 1;
+                    setDbRecord({ ...dbRecord, score: newScore, version: nextVer });
+                    const successState = { score: newScore, version: nextVer, status: 'success', msg: 'Update Saved!' };
+                    if (who === 'A') setAdminA(successState);
+                    if (who === 'B') setAdminB(successState);
+                }
+            };
+
+            // --- PIPELINES LOGIC ---
+            const runPipeline = async (type) => {
+                setPipelineResult({ loading: true });
+                const [players, games, purchases, scores] = await Promise.all([
+                    api.get('players'),
+                    api.get('games'),
+                    api.get('purchases'),
+                    api.get('scores')
+                ]);
+
+                let result = [];
+                let title = "";
+
+                if(type === 'top_revenue') {
+                    title = "$group: Revenue by Game";
+                    const map = {};
+                    if(Array.isArray(purchases)) {
+                        purchases.forEach(p => {
+                            const game = Array.isArray(games) ? games.find(g => g.game_id === p.item_id) : null;
+                            const name = game ? game.title : (p.item_id || 'Unknown');
+                            const price = parseFloat(p.price) || 0;
+                            map[name] = (map[name] || 0) + price;
+                        });
+                    }
+                    result = Object.entries(map).map(([k,v]) => ({ _id: k, totalRevenue: v })).sort((a,b) => b.totalRevenue - a.totalRevenue);
+                }
+                else if(type === 'player_country') {
+                    title = "$group: Players by Country";
+                    const map = {};
+                    if(Array.isArray(players)) {
+                        players.forEach(p => {
+                            const country = p.country || 'Unknown';
+                            map[country] = (map[country] || 0) + 1;
+                        });
+                    }
+                    result = Object.entries(map).map(([k,v]) => ({ _id: k, count: v })).sort((a,b) => b.count - a.count);
+                }
+                else if(type === 'high_scores') {
+                    title = "$sort: Top 5 Match Scores";
+                    if(Array.isArray(scores)) {
+                        result = scores.sort((a,b) => b.points - a.points).slice(0, 5).map(s => ({
+                            match_id: s.match_id,
+                            player_id: s.player_id,
+                            points: s.points,
+                            result: s.result
+                        }));
+                    }
+                }
+
+                setPipelineResult({ title, data: result, loading: false, type });
+            };
+
+            const handleDelete = async (id) => {
+                if(confirm('Delete document?')) {
+                    await api.del(tab, id);
+                    loadTable(tab);
+                    loadStats();
+                }
+            };
+
+            const handleCreate = async (e) => {
+                e.preventDefault();
+                const payload = { ...formData };
+                const rnd = Math.floor(Math.random() * 90000) + 10000;
+                
+                const idMap = {
+                    players: 'player_id', games: 'game_id', purchases: 'purchase_id', 
+                    payments: 'payment_id', scores: 'score_id', achievements: 'achievement_id',
+                    matches: 'match_id', items: 'item_id'
+                };
+                const prefixMap = {
+                    players: 'player_', games: 'game_', purchases: 'pur_', 
+                    payments: 'pay_', scores: 'score_', achievements: 'ach_',
+                    matches: 'match_', items: 'item_'
+                };
+
+                if (tab in idMap && !payload[idMap[tab]]) {
+                    payload[idMap[tab]] = prefixMap[tab] + rnd;
+                }
+
+                await api.post(tab, payload);
+                setShowModal(false);
+                loadTable(tab);
+                loadStats();
+                setFormData({});
+            };
+
+            const collections = [
+                { id: 'players', label: 'Players', icon: 'users' },
+                { id: 'games', label: 'Games', icon: 'game-controller' },
+                { id: 'matches', label: 'Matches', icon: 'swords' },
+                { id: 'items', label: 'Items', icon: 'package' },
+                { id: 'scores', label: 'Scores', icon: 'target' },
+                { id: 'purchases', label: 'Purchases', icon: 'shopping-cart' },
+                { id: 'payments', label: 'Payments', icon: 'currency-dollar' },
+                { id: 'achievements', label: 'Achievements', icon: 'trophy' }
+            ];
+
+            const renderInput = (label, field, type="text", req=false, placeholder="") => (
+                <div key={field}>
+                    <label>{label}</label>
+                    <input 
+                        type={type} 
+                        placeholder={placeholder || label} 
+                        value={formData[field] || ''} 
+                        onChange={e => setFormData({...formData, [field]: e.target.value})} 
+                        required={req} 
+                    />
+                </div>
+            );
+
+            const renderRow = (item) => {
+                const date = (d) => d ? new Date(d).toLocaleDateString() : '-';
+                const idStyle = "font-mono text-xs text-purple-300";
+                
+                switch(tab) {
+                    case 'players': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.player_id}</td>
+                            <td className="p-4"><strong>{item.username}</strong><div className="text-xs text-gray-400">{item.email}</div></td>
+                            <td className="p-4">{item.country}</td>
+                            <td className="p-4">{item.gender}</td>
+                            <td className="p-4 font-bold">{item.total_score}</td>
+                            <td className="p-4">{item.is_premium ? <span className="bg-yellow-500/20 text-yellow-300 px-2 py-1 rounded text-xs">Premium</span> : 'Standard'}</td>
+                            <td className="p-4 text-xs text-gray-500">{date(item.join_date)}</td>
+                        </>
+                    );
+                    case 'games': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.game_id}</td>
+                            <td className="p-4"><strong>{item.title}</strong><div className="text-xs text-gray-400">{item.developer}</div></td>
+                            <td className="p-4"><span className="bg-slate-700 px-2 py-1 rounded text-xs">{item.genre}</span></td>
+                            <td className="p-4">{item.release_year}</td>
+                            <td className="p-4 text-green-400 font-mono">PKR {item.price}</td>
+                            <td className="p-4">⭐ {item.rating}</td>
+                        </>
+                    );
+                    case 'matches': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.match_id}</td>
+                            <td className="p-4">{item.game_id}</td>
+                            <td className="p-4">{item.region || 'Global'}</td>
+                            <td className="p-4">{item.duration ? item.duration + 'm' : '-'}</td>
+                            <td className="p-4"><span className={`px-2 py-1 rounded text-xs ${item.status === 'Completed' ? 'bg-green-500/20 text-green-300' : 'bg-yellow-500/20 text-yellow-300'}`}>{item.status || 'Active'}</span></td>
+                            <td className="p-4 text-xs text-gray-500">{date(item.start_time)}</td>
+                        </>
+                    );
+                    case 'items': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.item_id}</td>
+                            <td className="p-4"><strong>{item.item_name}</strong></td>
+                            <td className="p-4">{item.rarity} {item.type}</td>
+                            <td className="p-4 text-xs text-gray-400">{item.game_id}</td>
+                            <td className="p-4 text-yellow-400">{item.price} Gold</td>
+                        </>
+                    );
+                    case 'purchases': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.purchase_id}</td>
+                            <td className="p-4">{item.player_id}</td>
+                            <td className="p-4">{item.item_id}</td>
+                            <td className="p-4 text-green-400">PKR {item.price}</td>
+                            <td className="p-4">{item.platform}</td>
+                            <td className="p-4 text-xs text-gray-500">{date(item.purchase_date)}</td>
+                        </>
+                    );
+                    case 'payments': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.payment_id}</td>
+                            <td className="p-4">{item.player_id}</td>
+                            <td className="p-4">{item.method}</td>
+                            <td className="p-4 text-green-400 font-bold">{item.currency} {item.amount}</td>
+                            <td className="p-4 text-xs text-gray-400">{item.purchase_id || 'N/A'}</td>
+                            <td className="p-4 text-xs text-gray-500">{date(item.payment_date)}</td>
+                        </>
+                    );
+                    case 'scores': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.score_id}</td>
+                            <td className="p-4">{item.player_id}</td>
+                            <td className="p-4 font-mono text-xs">{item.match_id}</td>
+                            <td className="p-4 font-bold text-lg">{item.points}</td>
+                            <td className="p-4 text-sm">K: {item.kills} / A: {item.assists}</td>
+                            <td className="p-4">{item.result === 'Win' ? <span className="text-green-400">WIN</span> : <span className="text-red-400">LOSE</span>}</td>
+                        </>
+                    );
+                    case 'achievements': return (
+                        <>
+                            <td className={`p-4 ${idStyle}`}>{item.achievement_id}</td>
+                            <td className="p-4"><strong>{item.title}</strong><div className="text-xs text-gray-400">{item.description}</div></td>
+                            <td className="p-4 text-purple-400 font-bold">+{item.reward_points} pts</td>
+                            <td className="p-4 font-mono text-xs">{item.game_id}</td>
+                        </>
+                    );
+                }
+            };
+
+            const renderHeader = () => {
+                const h = {
+                    players: ['ID', 'User Profile', 'Country', 'Gender', 'Score', 'Status', 'Joined', 'Actions'],
+                    games: ['ID', 'Game Details', 'Genre', 'Year', 'Price', 'Rating', 'Actions'],
+                    matches: ['Match ID', 'Game', 'Region', 'Duration', 'Status', 'Date', 'Actions'],
+                    items: ['Item ID', 'Name', 'Type/Rarity', 'Game', 'Price', 'Actions'],
+                    purchases: ['Pur ID', 'Player', 'Item', 'Price', 'Platform', 'Date', 'Actions'],
+                    payments: ['Pay ID', 'Player', 'Method', 'Amount', 'Link ID', 'Date', 'Actions'],
+                    scores: ['Score ID', 'Player', 'Match ID', 'Points', 'K/A Stats', 'Result', 'Actions'],
+                    achievements: ['Ach ID', 'Achievement', 'Reward', 'Linked Game', 'Actions']
+                };
+                return h[tab]?.map((head, i) => <th key={i} className="p-4 font-semibold text-gray-300">{head}</th>);
+            };
+
+            const renderForm = () => {
+                switch(tab) {
+                    case 'players': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Player ID (Optional)", "player_id", "text", false, "Auto-generated if empty")}
+                            {renderInput("Username", "username", "text", true)}
+                            {renderInput("Email", "email", "email", true)}
+                            {renderInput("Country", "country")}
+                            {renderInput("Gender", "gender")}
+                            {renderInput("Total Score", "total_score", "number")}
+                            <div className="col-span-2">
+                                <label>Premium Status</label>
+                                <select value={formData.is_premium ? 'true' : 'false'} onChange={e => setFormData({...formData, is_premium: e.target.value === 'true'})}>
+                                    <option value="false">Standard</option>
+                                    <option value="true">Premium</option>
+                                </select>
+                            </div>
+                        </div>
+                    );
+                    case 'games': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Game ID", "game_id")}
+                            {renderInput("Title", "title", "text", true)}
+                            {renderInput("Genre", "genre")}
+                            {renderInput("Developer", "developer")}
+                            {renderInput("Release Year", "release_year", "number")}
+                            {renderInput("Price (PKR)", "price", "number")}
+                            {renderInput("Rating", "rating", "number")}
+                        </div>
+                    );
+                    case 'matches': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Match ID", "match_id")}
+                            {renderInput("Game ID", "game_id")}
+                            {renderInput("Region", "region")}
+                            {renderInput("Duration (mins)", "duration", "number")}
+                            <div className="col-span-2">
+                                <label>Status</label>
+                                <select value={formData.status || 'Completed'} onChange={e => setFormData({...formData, status: e.target.value})}>
+                                    <option value="Active">Active</option>
+                                    <option value="Completed">Completed</option>
+                                </select>
+                            </div>
+                        </div>
+                    );
+                    case 'items': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Item ID", "item_id")}
+                            {renderInput("Item Name", "item_name", "text", true)}
+                            {renderInput("Type", "type")}
+                            {renderInput("Rarity", "rarity")}
+                            {renderInput("Game ID", "game_id")}
+                            {renderInput("Price", "price", "number")}
+                        </div>
+                    );
+                    case 'purchases': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Purchase ID", "purchase_id")}
+                            {renderInput("Player ID", "player_id", "text", true)}
+                            {renderInput("Item/Game ID", "item_id", "text", true)}
+                            {renderInput("Price", "price", "number")}
+                            {renderInput("Currency", "currency", "text", false, "PKR")}
+                            {renderInput("Platform", "platform", "text", false, "Web/Console")}
+                        </div>
+                    );
+                    case 'payments': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Payment ID", "payment_id")}
+                            {renderInput("Player ID", "player_id", "text", true)}
+                            {renderInput("Amount", "amount", "number")}
+                            {renderInput("Currency", "currency", "text", false, "PKR")}
+                            {renderInput("Purchase Link ID", "purchase_id")}
+                            <div>
+                                <label>Method</label>
+                                <select value={formData.method || 'Credit Card'} onChange={e => setFormData({...formData, method: e.target.value})}>
+                                    <option value="Credit Card">Credit Card</option>
+                                    <option value="Bank Transfer">Bank Transfer</option>
+                                    <option value="Wallet">Wallet</option>
+                                </select>
+                            </div>
+                        </div>
+                    );
+                    case 'scores': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Score ID", "score_id")}
+                            {renderInput("Player ID", "player_id", "text", true)}
+                            {renderInput("Match ID", "match_id")}
+                            {renderInput("Points", "points", "number")}
+                            {renderInput("Kills", "kills", "number")}
+                            {renderInput("Assists", "assists", "number")}
+                            <div>
+                                <label>Result</label>
+                                <select value={formData.result || 'Win'} onChange={e => setFormData({...formData, result: e.target.value})}>
+                                    <option value="Win">Win</option>
+                                    <option value="Lose">Lose</option>
+                                </select>
+                            </div>
+                        </div>
+                    );
+                    case 'achievements': return (
+                        <div className="grid grid-cols-2 gap-4">
+                            {renderInput("Achiev ID", "achievement_id")}
+                            {renderInput("Title", "title", "text", true)}
+                            {renderInput("Description", "description")}
+                            {renderInput("Game ID", "game_id")}
+                            {renderInput("Reward Points", "reward_points", "number")}
+                        </div>
+                    );
+                }
+            };
+
+            return (
+                <div className="min-h-screen flex bg-slate-900">
+                    {/* SIDEBAR */}
+                    <div className="w-64 glass border-r border-slate-700 flex flex-col p-4">
+                        <div className="text-2xl font-bold text-purple-400 mb-8 p-2 flex items-center gap-2">
+                            <Icon name="shield-check" /> Admin
+                        </div>
+                        <nav className="flex-1 space-y-2">
+                            <button onClick={() => setTab('overview')} className={`w-full text-left p-3 rounded-lg flex items-center gap-3 transition ${tab === 'overview' ? 'bg-purple-600' : 'hover:bg-slate-800 text-gray-400'}`}>
+                                <Icon name="chart-pie-slice" /> Analytics
+                            </button>
+                            <button onClick={() => setTab('pipelines')} className={`w-full text-left p-3 rounded-lg flex items-center gap-3 transition ${tab === 'pipelines' ? 'bg-purple-600' : 'hover:bg-slate-800 text-gray-400'}`}>
+                                <Icon name="lightning" /> Pipelines
+                            </button>
+                             <button onClick={() => setTab('consistency')} className={`w-full text-left p-3 rounded-lg flex items-center gap-3 transition ${tab === 'consistency' ? 'bg-purple-600' : 'hover:bg-slate-800 text-gray-400'}`}>
+                                <Icon name="lock-key" /> Consistency
+                            </button>
+                            <div className="text-xs font-bold text-gray-500 uppercase mt-4 mb-2 px-2">Collections</div>
+                            {collections.map(c => (
+                                <button key={c.id} onClick={() => setTab(c.id)} className={`w-full text-left p-3 rounded-lg flex items-center gap-3 transition ${tab === c.id ? 'bg-purple-600' : 'hover:bg-slate-800 text-gray-400'}`}>
+                                    <Icon name={c.icon} /> {c.label}
+                                </button>
+                            ))}
+                        </nav>
+                        <button onClick={onLogout} className="p-3 text-red-400 hover:bg-red-900/20 rounded mt-4 flex items-center gap-2"><Icon name="sign-out" /> Logout</button>
+                    </div>
+
+                    {/* MAIN CONTENT */}
+                    <div className="flex-1 p-8 overflow-y-auto">
+                        {tab === 'overview' && stats && (
+                            <div className="space-y-6 fade-in">
+                                <h2 className="text-3xl font-bold mb-6">Database Overview</h2>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    <StatCard title="Total Revenue" value={'PKR ' + (stats.revenue ? stats.revenue.toLocaleString() : 0)} icon="currency-circle-dollar" color="#22c55e" />
+                                    <StatCard title="Total Players" value={stats.players} icon="users" color="#3b82f6" />
+                                    <StatCard title="Total Games" value={stats.games} icon="game-controller" color="#a855f7" />
+                                    <StatCard title="Purchases" value={stats.purchases} icon="shopping-cart" color="#f97316" />
+                                    <StatCard title="Matches" value={stats.scores} icon="target" color="#ef4444" />
+                                    <StatCard title="Achievements" value={stats.achievements} icon="trophy" color="#eab308" />
+                                </div>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <BarChart 
+                                        title="Top Games by Revenue" 
+                                        data={chartData.revenueByGame} 
+                                        colorClass="bg-gradient-to-r from-purple-600 to-blue-500"
+                                        formatValue={v => `PKR ${v}`}
+                                    />
+                                    <BarChart 
+                                        title="Player Distribution by Country" 
+                                        data={chartData.playersByCountry} 
+                                        colorClass="bg-gradient-to-r from-green-600 to-teal-500"
+                                    />
+                                </div>
+
+                                <div className="glass p-6 rounded-xl mt-6">
+                                    <h3 className="text-xl font-bold mb-4">Database Connection</h3>
+                                    <div className="flex items-center gap-2 text-green-400">
+                                        <Icon name="database" className="animate-pulse" />
+                                        <span>MongoDB Atlas Connected</span>
+                                    </div>
+                                    <p className="text-sm text-gray-400 mt-2">Data is fetched live from your Node.js server.</p>
+                                </div>
+                            </div>
+                        )}
+
+                        {tab === 'consistency' && (
+                            <div className="space-y-8 fade-in">
+                                <h2 className="text-3xl font-bold mb-6">Consistency & Concurrency</h2>
+                                
+                                {/* Transaction Demo */}
+                                <div className="glass p-8 rounded-xl border-l-4 border-green-500">
+                                    <h3 className="text-2xl font-bold mb-4 flex items-center gap-2 text-green-400">
+                                        <Icon name="arrows-left-right" /> ACID Transaction Simulator
+                                    </h3>
+                                    <p className="text-gray-400 mb-6">Simulate an atomic fund transfer. In MongoDB, multi-document transactions ensure that funds are deducted from Sender and added to Receiver <b>simultaneously</b>. If one fails, both roll back.</p>
+                                    
+                                    <div className="flex items-center gap-4 mb-8 bg-slate-900 p-4 rounded-lg">
+                                        <div className="text-center flex-1">
+                                            <Icon name="user" className="text-4xl text-blue-400 mb-2" />
+                                            <p className="font-bold">Player A</p>
+                                            <p className="text-xs text-green-400">PKR 5000</p>
+                                        </div>
+                                        <div className="flex-1 flex flex-col items-center">
+                                            <div className="h-1 w-full bg-slate-700 rounded relative">
+                                                <div className={`absolute h-full bg-green-500 transition-all duration-1000`} style={{width: transState.step > 2 ? '100%' : '0%'}}></div>
+                                            </div>
+                                            <Icon name="arrow-right" className="mt-2 text-gray-500" />
+                                        </div>
+                                        <div className="text-center flex-1">
+                                            <Icon name="user" className="text-4xl text-purple-400 mb-2" />
+                                            <p className="font-bold">Player B</p>
+                                            <p className="text-xs text-green-400">PKR 0</p>
+                                        </div>
+                                    </div>
+
+                                    <button onClick={runTransaction} disabled={transState.status === 'running'} className="bg-green-600 px-6 py-3 rounded-lg font-bold hover:bg-green-700 disabled:bg-gray-700 transition w-full mb-6">
+                                        {transState.status === 'running' ? 'Processing Transaction...' : 'Execute Atomic Transfer'}
+                                    </button>
+
+                                    <div className="bg-slate-950 p-4 rounded-lg font-mono text-xs h-40 overflow-y-auto border border-slate-800">
+                                        {transState.log.length === 0 && <span className="text-gray-600">// Transaction logs will appear here...</span>}
+                                        {transState.log.map((l, i) => <div key={i} className="mb-1 text-green-400">{l}</div>)}
+                                    </div>
+                                </div>
+
+                                {/* Concurrency Demo */}
+                                <div className="glass p-8 rounded-xl border-l-4 border-orange-500">
+                                    <h3 className="text-2xl font-bold mb-4 flex items-center gap-2 text-orange-400">
+                                        <Icon name="lock-key" /> Optimistic Concurrency Control (Score Update)
+                                    </h3>
+                                    <p className="text-gray-400 mb-6">
+                                        Simulating two locations attempting to update the same Player Score.
+                                        MongoDB uses the version key (<code>__v</code>) to detect if the document changed between reading and writing.
+                                    </p>
+                                    
+                                    <div className="p-4 bg-slate-900 rounded-lg mb-6 text-center border border-slate-700">
+                                        <span className="text-xs text-gray-500 uppercase font-bold">Central Database (MongoDB)</span>
+                                        <div className="flex justify-center gap-4 mt-2">
+                                            <span className="font-bold text-white">{dbRecord.username}</span>
+                                            <span className="text-green-400">Score: {dbRecord.score}</span>
+                                            <span className="text-purple-400 font-mono text-xs bg-purple-900/50 px-2 py-1 rounded">Version: v{dbRecord.version}</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-8">
+                                        {/* ADMIN A */}
+                                        <div className={`bg-slate-800 p-5 rounded-lg border relative transition-all ${adminA.status === 'error' ? 'border-red-500' : 'border-slate-700'}`}>
+                                            <div className="absolute top-2 right-2 text-xs bg-blue-600 px-2 py-1 rounded font-bold">Location 1 (Admin A)</div>
+                                            <div className="flex justify-between items-end mb-4 mt-4">
+                                                <div>
+                                                    <p className="text-xs text-gray-400">Local View</p>
+                                                    <p className="text-xl font-bold">{adminA.score}</p>
+                                                </div>
+                                                <span className="text-xs font-mono text-gray-500">v{adminA.version}</span>
+                                            </div>
+                                            
+                                            <div className="space-y-2">
+                                                <button onClick={() => refreshAdmin('A')} className="w-full bg-slate-700 py-2 rounded text-xs hover:bg-slate-600 flex justify-center items-center gap-1">
+                                                    <Icon name="arrows-clockwise" /> Fetch Latest
+                                                </button>
+                                                <button onClick={() => updateScore('A', adminA.score + 100)} className="w-full bg-blue-600 py-2 rounded text-sm hover:bg-blue-700 font-bold">
+                                                    Add +100 Points
+                                                </button>
+                                            </div>
+                                            {adminA.msg && <div className={`mt-3 text-xs p-2 rounded ${adminA.status === 'error' ? 'bg-red-900/50 text-red-200' : 'bg-green-900/50 text-green-200'}`}>{adminA.msg}</div>}
+                                        </div>
+
+                                        {/* ADMIN B */}
+                                        <div className={`bg-slate-800 p-5 rounded-lg border relative transition-all ${adminB.status === 'error' ? 'border-red-500' : 'border-slate-700'}`}>
+                                             <div className="absolute top-2 right-2 text-xs bg-purple-600 px-2 py-1 rounded font-bold">Location 2 (Admin B)</div>
+                                            <div className="flex justify-between items-end mb-4 mt-4">
+                                                <div>
+                                                    <p className="text-xs text-gray-400">Local View</p>
+                                                    <p className="text-xl font-bold">{adminB.score}</p>
+                                                </div>
+                                                <span className="text-xs font-mono text-gray-500">v{adminB.version}</span>
+                                            </div>
+
+                                            <div className="space-y-2">
+                                                <button onClick={() => refreshAdmin('B')} className="w-full bg-slate-700 py-2 rounded text-xs hover:bg-slate-600 flex justify-center items-center gap-1">
+                                                    <Icon name="arrows-clockwise" /> Fetch Latest
+                                                </button>
+                                                <button onClick={() => updateScore('B', adminB.score + 500)} className="w-full bg-purple-600 py-2 rounded text-sm hover:bg-purple-700 font-bold">
+                                                    Add +500 Points
+                                                </button>
+                                            </div>
+                                            {adminB.msg && <div className={`mt-3 text-xs p-2 rounded ${adminB.status === 'error' ? 'bg-red-900/50 text-red-200' : 'bg-green-900/50 text-green-200'}`}>{adminB.msg}</div>}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {tab === 'pipelines' && (
+                            <div className="space-y-6 fade-in">
+                                <h2 className="text-3xl font-bold mb-4">Aggregation Pipelines</h2>
+                                <div className="grid grid-cols-3 gap-4 mb-8">
+                                    <button onClick={() => runPipeline('top_revenue')} className="glass p-6 rounded-xl hover:bg-purple-900/30 transition text-left border border-purple-500/30">
+                                        <h3 className="font-bold text-lg mb-2 text-purple-400">$group & $sum</h3>
+                                        <p className="text-sm text-gray-400">Calculate total revenue per game/item.</p>
+                                    </button>
+                                    <button onClick={() => runPipeline('player_country')} className="glass p-6 rounded-xl hover:bg-blue-900/30 transition text-left border border-blue-500/30">
+                                        <h3 className="font-bold text-lg mb-2 text-blue-400">$group & $count</h3>
+                                        <p className="text-sm text-gray-400">Count players by country.</p>
+                                    </button>
+                                    <button onClick={() => runPipeline('high_scores')} className="glass p-6 rounded-xl hover:bg-green-900/30 transition text-left border border-green-500/30">
+                                        <h3 className="font-bold text-lg mb-2 text-green-400">$sort & $limit</h3>
+                                        <p className="text-sm text-gray-400">Find top 5 highest scores recorded.</p>
+                                    </button>
+                                </div>
+
+                                {pipelineResult && (
+                                    <div className="glass p-6 rounded-xl border border-slate-700 animate-pulse-once">
+                                        {pipelineResult.loading ? (
+                                            <div className="flex items-center gap-2 p-4">
+                                                <div className="loader w-6 h-6 border-4 border-purple-500 border-t-transparent rounded-full"></div>
+                                                <p>Running Aggregation...</p>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <div className="flex justify-between items-center mb-4">
+                                                    <h3 className="text-xl font-bold text-white">{pipelineResult.title}</h3>
+                                                    <span className="text-xs bg-slate-800 px-2 py-1 rounded text-gray-400">Results: {pipelineResult.data.length}</span>
+                                                </div>
+                                                
+                                                {/* VISUALIZATION LOGIC */}
+                                                <div className="space-y-4">
+                                                    {pipelineResult.type === 'high_scores' ? (
+                                                        <div className="overflow-x-auto">
+                                                            <table className="w-full text-left text-sm text-gray-300">
+                                                                <thead className="bg-slate-800 text-gray-100 uppercase text-xs">
+                                                                    <tr>
+                                                                        <th className="p-3">Rank</th>
+                                                                        <th className="p-3">Player</th>
+                                                                        <th className="p-3">Match</th>
+                                                                        <th className="p-3">Points</th>
+                                                                        <th className="p-3">Result</th>
+                                                                    </tr>
+                                                                </thead>
+                                                                <tbody>
+                                                                    {pipelineResult.data.map((row, i) => (
+                                                                        <tr key={i} className="border-b border-slate-700">
+                                                                            <td className="p-3">#{i+1}</td>
+                                                                            <td className="p-3">{row.player_id}</td>
+                                                                            <td className="p-3 font-mono text-xs">{row.match_id}</td>
+                                                                            <td className="p-3 font-bold text-yellow-400">{row.points}</td>
+                                                                            <td className="p-3">{row.result}</td>
+                                                                        </tr>
+                                                                    ))}
+                                                                </tbody>
+                                                            </table>
+                                                        </div>
+                                                    ) : (
+                                                        /* Bar Charts for Revenue/Country */
+                                                        <div className="space-y-3">
+                                                            {pipelineResult.data.map((row, i) => {
+                                                                const val = row.totalRevenue || row.count;
+                                                                const max = Math.max(...pipelineResult.data.map(d => d.totalRevenue || d.count));
+                                                                const width = max > 0 ? (val / max) * 100 : 0;
+                                                                return (
+                                                                    <div key={i} className="flex items-center gap-4">
+                                                                        <div className="w-32 text-sm text-right truncate text-gray-400">{row._id}</div>
+                                                                        <div className="flex-1 h-6 bg-slate-800 rounded-full overflow-hidden relative">
+                                                                            <div className="absolute top-0 left-0 h-full bg-gradient-to-r from-purple-600 to-blue-500 transition-all duration-1000 ease-out" style={{width: `${width}%`}}></div>
+                                                                        </div>
+                                                                        <div className="w-24 text-sm font-bold text-right">{val.toLocaleString()}</div>
+                                                                    </div>
+                                                                );
+                                                            })}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {tab !== 'overview' && tab !== 'pipelines' && tab !== 'consistency' && (
+                            <div className="fade-in">
+                                <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+                                    <h2 className="text-3xl font-bold capitalize">{tab} Collection</h2>
+                                    <div className="flex gap-2 w-full md:w-auto">
+                                        {/* Field Selector Dropdown */}
+                                        <select 
+                                            className="bg-slate-800 border-slate-700 w-32 md:w-40 mb-0" 
+                                            value={searchField} 
+                                            onChange={e => setSearchField(e.target.value)}
+                                        >
+                                            <option value="all">All Fields</option>
+                                            {searchIndexes[tab]?.filter(idx => idx !== 'all').map(idx => (
+                                                <option key={idx} value={idx}>{idx}</option>
+                                            ))}
+                                        </select>
+
+                                        <div className="relative flex-1 md:w-64">
+                                            <Icon name="magnifying-glass" className="absolute left-3 top-3 text-gray-500" />
+                                            <input 
+                                                className="pl-10 mb-0 bg-slate-800 border-slate-700" 
+                                                placeholder={`Search...`} 
+                                                value={search}
+                                                onChange={e => setSearch(e.target.value)} 
+                                            />
+                                        </div>
+                                        <button onClick={() => setShowModal(true)} className="bg-green-600 hover:bg-green-700 px-4 py-2 rounded-lg flex items-center gap-2 font-bold shadow-lg whitespace-nowrap"><Icon name="plus" /> Add New</button>
+                                    </div>
+                                </div>
+                                <div className="glass rounded-xl overflow-hidden border border-slate-700">
+                                    {loadingData ? (
+                                        <div className="p-10 flex justify-center text-gray-500 gap-2 items-center">
+                                            <div className="loader w-5 h-5 border-2"></div> Loading data...
+                                        </div>
+                                    ) : (
+                                        <table className="w-full text-left text-sm text-gray-300">
+                                            <thead className="bg-slate-800 text-gray-100 uppercase text-xs tracking-wider border-b border-slate-700">
+                                                <tr>{renderHeader()}</tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-slate-700">
+                                                {filteredData.map(item => (
+                                                    <tr key={item._id} className="hover:bg-slate-800/50 transition">
+                                                        {renderRow(item)}
+                                                        <td className="p-4">
+                                                            <button onClick={() => handleDelete(item._id)} className="text-red-400 hover:text-red-200 transition"><Icon name="trash" className="text-xl"/></button>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                                {filteredData.length === 0 && <tr><td colSpan="8" className="p-8 text-center text-gray-500">No documents found matching "{search}".</td></tr>}
+                                            </tbody>
+                                        </table>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* CREATE MODAL */}
+                    {showModal && (
+                        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center z-50 p-4 fade-in">
+                            <div className="bg-slate-800 p-8 rounded-2xl w-full max-w-lg border border-slate-600 shadow-2xl">
+                                <h3 className="text-2xl font-bold mb-6 capitalize text-purple-400">Add to {tab}</h3>
+                                <form onSubmit={handleCreate} className="space-y-4">
+                                    {renderForm()}
+                                    <div className="flex gap-4 mt-8 pt-4 border-t border-slate-700">
+                                        <button type="button" onClick={() => setShowModal(false)} className="px-6 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg">Cancel</button>
+                                        <button type="submit" className="flex-1 px-6 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-bold shadow-lg shadow-green-900/20">Save Document</button>
+                                    </div>
+                                </form>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // --- PLAYER APP ---
+        const PlayerApp = ({ player, onLogout }) => {
+            const [view, setView] = React.useState('home');
+            const [games, setGames] = React.useState([]);
+            const [myScores, setMyScores] = React.useState([]);
+            const [myPurchases, setMyPurchases] = React.useState([]);
+            const [myAchievs, setMyAchievs] = React.useState([]);
+
+            React.useEffect(() => {
+                const fetchData = async () => {
+                    setGames(await api.get('games'));
+                    setMyScores(await api.get('scores', `?player_id=${player.player_id}`));
+                    setMyPurchases(await api.get('purchases', `?player_id=${player.player_id}`));
+                    setMyAchievs(await api.get('achievements'));
+                };
+                fetchData();
+            }, [player]);
+
+            const handleBuy = async (game) => {
+                if(confirm(`Purchase ${game.title} for PKR ${game.price}?`)) {
+                    await api.post('purchases', {
+                        purchase_id: 'pur_'+Date.now(),
+                        player_id: player.player_id,
+                        item_id: game.game_id,
+                        price: game.price,
+                        currency: 'PKR',
+                        platform: 'Web'
+                    });
+                    await api.post('payments', {
+                        payment_id: 'pay_'+Date.now(),
+                        player_id: player.player_id,
+                        amount: game.price,
+                        method: 'Wallet',
+                        currency: 'PKR'
+                    });
+                    alert("Transaction Successful");
+                    setMyPurchases(await api.get('purchases', `?player_id=${player.player_id}`));
+                }
+            };
+
+            // Recalculate total score from match history for accuracy
+            const calculatedScore = myScores.reduce((acc, curr) => acc + (curr.points || 0), 0);
+
+            return (
+                <div className="min-h-screen bg-slate-900 text-white pb-10">
+                    <nav className="glass sticky top-0 z-50 p-4 mb-6">
+                        <div className="container mx-auto flex justify-between items-center">
+                            <div className="flex items-center gap-4 text-xl font-bold text-purple-400">
+                                <Icon name="game-controller" className="text-3xl" /> GameVerse
+                            </div>
+                            <div className="flex gap-6">
+                                <button onClick={()=>setView('home')} className={`hover:text-purple-400 ${view==='home'?'text-purple-400':''}`}>Home</button>
+                                <button onClick={()=>setView('store')} className={`hover:text-purple-400 ${view==='store'?'text-purple-400':''}`}>Store</button>
+                                <button onClick={()=>setView('profile')} className={`hover:text-purple-400 ${view==='profile'?'text-purple-400':''}`}>Profile</button>
+                                <button onClick={onLogout} className="text-red-400 flex items-center gap-1"><Icon name="sign-out" /> Logout</button>
+                            </div>
+                        </div>
+                    </nav>
+
+                    <div className="container mx-auto p-6 fade-in">
+                        {view === 'home' && (
+                            <div className="text-center py-20">
+                                <h1 className="text-6xl font-bold mb-4 bg-gradient-to-r from-purple-400 to-pink-600 bg-clip-text text-transparent">Hello, {player.username}</h1>
+                                <p className="text-gray-400 text-xl">Level {player.level} • {player.country}</p>
+                                <div className="mt-12 flex justify-center gap-8">
+                                    <div className="glass p-6 rounded-2xl w-40 border-t-4 border-green-500">
+                                        <p className="text-sm text-gray-400 uppercase font-bold">Total Score</p>
+                                        <p className="text-3xl font-bold">{calculatedScore > 0 ? calculatedScore : player.total_score}</p>
+                                    </div>
+                                    <div className="glass p-6 rounded-2xl w-40 border-t-4 border-blue-500">
+                                        <p className="text-sm text-gray-400 uppercase font-bold">Matches</p>
+                                        <p className="text-3xl font-bold">{myScores.length}</p>
+                                    </div>
+                                    <div className="glass p-6 rounded-2xl w-40 border-t-4 border-yellow-500">
+                                        <p className="text-sm text-gray-400 uppercase font-bold">Items Owned</p>
+                                        <p className="text-3xl font-bold">{myPurchases.length}</p>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {view === 'store' && (
+                            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                {games.map(g => (
+                                    <div key={g._id} className="glass p-6 rounded-2xl hover:scale-105 transition duration-300">
+                                        <div className="h-40 bg-purple-900/30 rounded-xl mb-4 flex items-center justify-center border border-purple-500/20">
+                                            <Icon name="game-controller" className="text-6xl text-purple-500/50" />
+                                        </div>
+                                        <h3 className="text-2xl font-bold">{g.title}</h3>
+                                        <p className="text-gray-400 mb-4">{g.genre} • {g.developer}</p>
+                                        <div className="flex justify-between items-center mt-auto">
+                                            <span className="text-yellow-400 font-bold text-lg">PKR {g.price}</span>
+                                            <button onClick={()=>handleBuy(g)} className="bg-purple-600 px-6 py-2 rounded-lg font-bold hover:bg-purple-500 transition shadow-lg shadow-purple-900/20">Purchase</button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {view === 'profile' && (
+                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                <div className="glass p-6 rounded-2xl">
+                                    <h3 className="text-xl font-bold mb-4 flex items-center gap-2"><Icon name="shopping-cart" /> Purchase History</h3>
+                                    <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
+                                        {myPurchases.length === 0 && <p className="text-gray-500 text-sm">No purchases yet.</p>}
+                                        {myPurchases.map(p => (
+                                            <div key={p._id} className="bg-slate-800/50 p-3 rounded-lg flex justify-between items-center text-sm border border-slate-700">
+                                                <span>{p.item_id}</span>
+                                                <span className="text-green-400 font-mono">PKR {p.price}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="glass p-6 rounded-2xl">
+                                    <h3 className="text-xl font-bold mb-4 flex items-center gap-2"><Icon name="target" /> Match History</h3>
+                                    <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
+                                        {myScores.length === 0 && <p className="text-gray-500 text-sm">No matches played.</p>}
+                                        {myScores.map(s => (
+                                            <div key={s._id} className="bg-slate-800/50 p-3 rounded-lg flex justify-between items-center text-sm border border-slate-700">
+                                                <div>
+                                                    <span className="block font-bold">{s.match_id}</span>
+                                                    <span className="text-xs text-gray-400">K: {s.kills} | A: {s.assists}</span>
+                                                </div>
+                                                <div className="text-right">
+                                                    <span className={`block font-bold ${s.result==='Win'?'text-green-400':'text-red-400'}`}>{s.result}</span>
+                                                    <span className="text-xs">{s.points} pts</span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="glass p-6 rounded-2xl">
+                                    <h3 className="text-xl font-bold mb-4 flex items-center gap-2"><Icon name="trophy" /> Achievements</h3>
+                                    <div className="space-y-2 max-h-96 overflow-y-auto pr-2">
+                                        {myAchievs.map(a => (
+                                            <div key={a._id} className="bg-yellow-900/10 border border-yellow-500/20 p-3 rounded-lg">
+                                                <div className="flex justify-between font-bold text-yellow-400 text-sm">
+                                                    <span>{a.title}</span>
+                                                    <span>+{a.reward_points}</span>
+                                                </div>
+                                                <p className="text-xs text-gray-400 mt-1">{a.description}</p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [user, setUser] = React.useState(null);
+            if (!user) return <Login onLogin={setUser} />;
+            if (user.role === 'admin') return <AdminDashboard onLogout={() => setUser(null)} />;
+            return <PlayerApp player={user.user} onLogout={() => setUser(null)} />;
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
